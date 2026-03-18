@@ -1,14 +1,13 @@
 package com.smarterp.ui;
 
 import com.smarterp.service.ProductService;
-
-import javax.swing.*;
-import javax.swing.border.EmptyBorder;
-import javax.swing.table.AbstractTableModel;
 import java.awt.*;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.table.AbstractTableModel;
 
 public class Main {
 
@@ -18,7 +17,7 @@ public class Main {
     private JButton btnQlSanPham, btnQlKhachHang, btnQlKho, btnDangXuat;
 
     private JTextField txtSearch;
-    private JButton btnSearch, btnAdd, btnDelete, btnEdit, btnRefresh;
+    private JButton btnSearch, btnAdd, btnDelete, btnEdit, btnRefresh, btnHistory;
 
     private JTable table;
 
@@ -146,6 +145,7 @@ public class Main {
         btnAdd = createActionButton("Thêm mới");
         btnDelete = createActionButton("Xóa");
         btnEdit = createActionButton("Sửa");
+        btnHistory = createActionButton("Lịch sử");
 
         btnSearch.addActionListener(e -> {
             currentKeyword = txtSearch.getText().trim();
@@ -163,6 +163,8 @@ public class Main {
         btnAdd.addActionListener(e -> onAdd());
         btnDelete.addActionListener(e -> onDelete());
         btnEdit.addActionListener(e -> onEdit());
+        btnHistory.addActionListener(e -> showWarehouseHistory());
+        btnHistory.setVisible(false);
 
         actionBar.add(txtSearch);
         actionBar.add(Box.createHorizontalStrut(10));
@@ -173,6 +175,8 @@ public class Main {
         actionBar.add(btnDelete);
         actionBar.add(Box.createHorizontalStrut(10));
         actionBar.add(btnEdit);
+        actionBar.add(Box.createHorizontalStrut(10));
+        actionBar.add(btnHistory);
         actionBar.add(Box.createHorizontalStrut(14));
         actionBar.add(btnRefresh);
 
@@ -263,15 +267,18 @@ public class Main {
 
     // ================= DATA =================
     private void loadData() {
+        int offset = (currentPage - 1) * pageSize;
+
         if (currentMode == ViewMode.WAREHOUSE) {
-            table.setModel(new SimpleMessageTableModel("QL Kho tạm thời chưa có chức năng."));
-            totalPages = 1;
-            currentPage = 1;
+            int total = service.countProducts(currentKeyword);
+            totalPages = Math.max(1, (int) Math.ceil(total / (double) pageSize));
+            if (currentPage > totalPages) currentPage = totalPages;
+
+            List<ProductService.ProductRow> rows = service.getProducts(currentKeyword, pageSize, offset);
+            table.setModel(new WarehouseTableModel(rows));
             if (paginationBar != null) refreshPaginationButtons(paginationBar);
             return;
         }
-
-        int offset = (currentPage - 1) * pageSize;
 
         if (currentMode == ViewMode.PRODUCTS) {
             int total = service.countProducts(currentKeyword);
@@ -300,13 +307,31 @@ public class Main {
         setNavActive(btnQlKho, mode == ViewMode.WAREHOUSE);
         setNavActive(btnDangXuat, false);
 
-        boolean enabled = (mode != ViewMode.WAREHOUSE);
-        txtSearch.setEnabled(enabled);
-        btnSearch.setEnabled(enabled);
-        btnAdd.setEnabled(enabled);
-        btnDelete.setEnabled(enabled);
-        btnEdit.setEnabled(enabled);
-        btnRefresh.setEnabled(enabled);
+        boolean isWarehouse = mode == ViewMode.WAREHOUSE;
+        boolean isAdmin = currentRoleId == 1;
+
+        txtSearch.setEnabled(!isWarehouse);
+        btnSearch.setEnabled(!isWarehouse);
+
+        if (isWarehouse) {
+            btnAdd.setText(isAdmin ? "Nhập kho" : "Xuất kho");
+            btnEdit.setText("Điều chỉnh");
+            btnDelete.setText("Xóa SP");
+            btnHistory.setVisible(true);
+            btnAdd.setEnabled(true);
+            btnEdit.setEnabled(true);
+            btnDelete.setEnabled(isAdmin);
+            btnRefresh.setEnabled(true);
+        } else {
+            btnAdd.setText("Thêm mới");
+            btnEdit.setText("Sửa");
+            btnDelete.setText("Xóa");
+            btnHistory.setVisible(false);
+            btnAdd.setEnabled(true);
+            btnEdit.setEnabled(true);
+            btnDelete.setEnabled(true);
+            btnRefresh.setEnabled(true);
+        }
 
         currentKeyword = "";
         txtSearch.setText("");
@@ -320,6 +345,43 @@ public class Main {
     private void onAdd() {
         if (currentMode == ViewMode.PRODUCTS) addProductDialog();
         else if (currentMode == ViewMode.CUSTOMERS) addCustomerDialog();
+        else if (currentMode == ViewMode.WAREHOUSE) {
+            int row = table.getSelectedRow();
+            if (row < 0) {
+                JOptionPane.showMessageDialog(frame, "Hãy chọn 1 dòng để điều chỉnh kho.");
+                return;
+            }
+
+            int id = (int) table.getValueAt(row, 0);
+            String name = String.valueOf(table.getValueAt(row, 1));
+            int stock = (int) table.getValueAt(row, 3);
+            boolean isAdmin = currentRoleId == 1;
+
+            String title = isAdmin ? "Nhập kho" : "Xuất kho";
+            String message = isAdmin ? "Nhập thêm số lượng cho \"" + name + "\":" : "Xuất số lượng cho \"" + name + "\":";
+            String input = JOptionPane.showInputDialog(frame, message, title, JOptionPane.PLAIN_MESSAGE);
+            if (input == null || input.trim().isEmpty()) return;
+
+            int qty = safeParseInt(input.trim());
+            if (qty <= 0) {
+                JOptionPane.showMessageDialog(frame, "Vui lòng nhập số nguyên dương.");
+                return;
+            }
+
+            int delta = isAdmin ? qty : -qty;
+            if (stock + delta < 0) {
+                JOptionPane.showMessageDialog(frame, "Không đủ tồn kho để xuất (hiện có " + stock + ").");
+                return;
+            }
+
+            if (service.changeStock(id, delta)) {
+                service.addStockMovement(id, delta, isAdmin ? "IN" : "OUT", title + " bằng UI", currentUsername);
+                JOptionPane.showMessageDialog(frame, title + " thành công.");
+            } else {
+                JOptionPane.showMessageDialog(frame, title + " thất bại.");
+            }
+            loadData();
+        }
     }
 
     private void onDelete() {
@@ -329,10 +391,15 @@ public class Main {
             return;
         }
 
+        if (currentMode == ViewMode.WAREHOUSE && currentRoleId != 1) {
+            JOptionPane.showMessageDialog(frame, "Chỉ Admin được xóa sản phẩm kho.");
+            return;
+        }
+
         int confirm = JOptionPane.showConfirmDialog(frame, "Bạn chắc chắn muốn xóa?", "Xác nhận", JOptionPane.YES_NO_OPTION);
         if (confirm != JOptionPane.YES_OPTION) return;
 
-        if (currentMode == ViewMode.PRODUCTS) {
+        if (currentMode == ViewMode.PRODUCTS || currentMode == ViewMode.WAREHOUSE) {
             int id = (int) table.getValueAt(row, 0);
             service.deleteProduct(id);
         } else if (currentMode == ViewMode.CUSTOMERS) {
@@ -351,27 +418,97 @@ public class Main {
 
         if (currentMode == ViewMode.PRODUCTS) {
             int id = (int) table.getValueAt(row, 0);
-            String name = String.valueOf(table.getValueAt(row, 1));
-            long price = parseLong(table.getValueAt(row, 2));
-            int stock = (int) table.getValueAt(row, 3);
-            editProductDialog(id, name, price, stock);
+            ProductService.ProductDetail detail = service.getProductDetail(id);
+            if (detail == null) {
+                JOptionPane.showMessageDialog(frame, "Không tìm thấy sản phẩm.");
+                return;
+            }
+            editProductDialog(id, detail.name, detail.category, detail.description, detail.price, detail.stock);
         } else if (currentMode == ViewMode.CUSTOMERS) {
             int id = (int) table.getValueAt(row, 0);
             String fullName = String.valueOf(table.getValueAt(row, 1));
             String phone = String.valueOf(table.getValueAt(row, 2));
             String email = String.valueOf(table.getValueAt(row, 3));
             editCustomerDialog(id, fullName, phone, email);
+        } else if (currentMode == ViewMode.WAREHOUSE) {
+            int id = (int) table.getValueAt(row, 0);
+            String name = String.valueOf(table.getValueAt(row, 1));
+            int stock = (int) table.getValueAt(row, 3);
+
+            String input = JOptionPane.showInputDialog(frame,
+                    "Nhập số lượng điều chỉnh (có thể âm/ dương) cho \"" + name + "\":", "Điều chỉnh kho", JOptionPane.PLAIN_MESSAGE);
+            if (input == null || input.trim().isEmpty()) return;
+
+            int delta = safeParseInt(input.trim());
+            if (delta == 0) {
+                JOptionPane.showMessageDialog(frame, "Không có thay đổi.");
+                return;
+            }
+
+            if (stock + delta < 0) {
+                JOptionPane.showMessageDialog(frame, "Không đủ tồn kho để giảm (hiện có " + stock + ").");
+                return;
+            }
+
+            if (service.changeStock(id, delta)) {
+                service.addStockMovement(id, delta, "ADJUST", "Điều chỉnh kho bằng UI", currentUsername);
+                JOptionPane.showMessageDialog(frame, "Đã điều chỉnh kho thành công.");
+            } else {
+                JOptionPane.showMessageDialog(frame, "Điều chỉnh thất bại.");
+            }
+            loadData();
         }
+    }
+
+    private void showWarehouseHistory() {
+        int row = table.getSelectedRow();
+        if (row < 0) {
+            JOptionPane.showMessageDialog(frame, "Hãy chọn một sản phẩm để xem lịch sử.");
+            return;
+        }
+
+        int productId = (int) table.getValueAt(row, 0);
+        List<ProductService.StockMovementRow> history = service.getStockMovements(productId, 100, 0);
+        if (history.isEmpty()) {
+            JOptionPane.showMessageDialog(frame, "Chưa có lịch sử xuất nhập kho cho sản phẩm này.");
+            return;
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Lịch sử kho của sản phẩm [").append(productId).append("]:\n\n");
+        for (ProductService.StockMovementRow item : history) {
+            sb.append(item.createdAt).append(" | ").append(item.type)
+                    .append(" | ").append(item.changeAmount)
+                    .append(" | ").append(item.reason)
+                    .append(" | by ").append(item.createdBy)
+                    .append("\n");
+        }
+
+        JTextArea ta = new JTextArea(sb.toString());
+        ta.setEditable(false);
+        ta.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        ta.setBorder(new EmptyBorder(10, 10, 10, 10));
+
+        JScrollPane pane = new JScrollPane(ta);
+        pane.setPreferredSize(new Dimension(620, 300));
+
+        JOptionPane.showMessageDialog(frame, pane, "Lịch sử kho", JOptionPane.INFORMATION_MESSAGE);
     }
 
     private void addProductDialog() {
         JTextField tfName = new JTextField();
+        JTextField tfCategory = new JTextField();
+        JTextField tfDescription = new JTextField();
         JTextField tfPrice = new JTextField();
         JTextField tfStock = new JTextField();
 
         JPanel panel = new JPanel(new GridLayout(0, 1, 8, 8));
         panel.add(new JLabel("Tên sản phẩm:"));
         panel.add(tfName);
+        panel.add(new JLabel("Danh mục:"));
+        panel.add(tfCategory);
+        panel.add(new JLabel("Mô tả:"));
+        panel.add(tfDescription);
         panel.add(new JLabel("Đơn giá:"));
         panel.add(tfPrice);
         panel.add(new JLabel("Số lượng:"));
@@ -381,6 +518,8 @@ public class Main {
         if (ok != JOptionPane.OK_OPTION) return;
 
         String name = tfName.getText().trim();
+        String category = tfCategory.getText().trim();
+        String description = tfDescription.getText().trim();
         long price = safeParseLong(tfPrice.getText().trim());
         int stock = safeParseInt(tfStock.getText().trim());
 
@@ -389,18 +528,28 @@ public class Main {
             return;
         }
 
-        service.addProduct(name, price, stock);
+        if (category.isEmpty()) {
+            category = "Sản phẩm tổng hợp";
+        }
+
+        service.addProduct(name, category, description, price, stock);
         loadData();
     }
 
-    private void editProductDialog(int id, String name, long price, int stock) {
+    private void editProductDialog(int id, String name, String category, String description, long price, int stock) {
         JTextField tfName = new JTextField(name);
+        JTextField tfCategory = new JTextField(category);
+        JTextField tfDescription = new JTextField(description);
         JTextField tfPrice = new JTextField(String.valueOf(price));
         JTextField tfStock = new JTextField(String.valueOf(stock));
 
         JPanel panel = new JPanel(new GridLayout(0, 1, 8, 8));
         panel.add(new JLabel("Tên sản phẩm:"));
         panel.add(tfName);
+        panel.add(new JLabel("Danh mục:"));
+        panel.add(tfCategory);
+        panel.add(new JLabel("Mô tả:"));
+        panel.add(tfDescription);
         panel.add(new JLabel("Đơn giá:"));
         panel.add(tfPrice);
         panel.add(new JLabel("Số lượng:"));
@@ -410,6 +559,8 @@ public class Main {
         if (ok != JOptionPane.OK_OPTION) return;
 
         String newName = tfName.getText().trim();
+        String newCategory = tfCategory.getText().trim();
+        String newDescription = tfDescription.getText().trim();
         long newPrice = safeParseLong(tfPrice.getText().trim());
         int newStock = safeParseInt(tfStock.getText().trim());
 
@@ -418,7 +569,11 @@ public class Main {
             return;
         }
 
-        service.updateProduct(id, newName, newPrice, newStock);
+        if (newCategory.isEmpty()) {
+            newCategory = "Sản phẩm tổng hợp";
+        }
+
+        service.updateProduct(id, newName, newCategory, newDescription, newPrice, newStock);
         loadData();
     }
 
@@ -483,7 +638,12 @@ public class Main {
     // ================= UI helpers =================
     private String getTitle() {
         String role = (currentRoleId == 1) ? "Admin" : "Sales";
-        return "SmartERP Management - User: " + currentUsername + " [" + role + "]";
+        String mode = switch (currentMode) {
+            case PRODUCTS -> "Sản phẩm";
+            case CUSTOMERS -> "Khách hàng";
+            case WAREHOUSE -> "Kho";
+        };
+        return "SmartERP Management - " + mode + " - User: " + currentUsername + " [" + role + "]";
     }
 
     private JButton createNavButton(String text, boolean active) {
@@ -632,7 +792,7 @@ public class Main {
 
     // ================= Table Models =================
     private static class ProductsTableModel extends AbstractTableModel {
-        private final String[] cols = {"Mã Sản Phẩm", "Tên Sản Phẩm", "Đơn Giá", "Số Lượng"};
+        private final String[] cols = {"Mã Sản Phẩm", "Tên Sản Phẩm", "Danh mục", "Đơn Giá", "Số Lượng", "Ngày tạo"};
         private final List<ProductService.ProductRow> data;
 
         ProductsTableModel(List<ProductService.ProductRow> data) {
@@ -649,8 +809,10 @@ public class Main {
             return switch (columnIndex) {
                 case 0 -> r.productId;
                 case 1 -> r.name;
-                case 2 -> r.price;
-                case 3 -> r.stock;
+                case 2 -> r.category;
+                case 3 -> r.price;
+                case 4 -> r.stock;
+                case 5 -> r.createdAt;
                 default -> "";
             };
         }
@@ -676,6 +838,31 @@ public class Main {
                 case 1 -> r.fullName;
                 case 2 -> r.phone;
                 case 3 -> r.email;
+                default -> "";
+            };
+        }
+    }
+
+    private static class WarehouseTableModel extends AbstractTableModel {
+        private final String[] cols = {"Mã Sản Phẩm", "Tên Sản Phẩm", "Đơn Giá", "Tồn kho"};
+        private final List<ProductService.ProductRow> data;
+
+        WarehouseTableModel(List<ProductService.ProductRow> data) {
+            this.data = data != null ? data : new ArrayList<>();
+        }
+
+        @Override public int getRowCount() { return data.size(); }
+        @Override public int getColumnCount() { return cols.length; }
+        @Override public String getColumnName(int column) { return cols[column]; }
+
+        @Override
+        public Object getValueAt(int rowIndex, int columnIndex) {
+            ProductService.ProductRow r = data.get(rowIndex);
+            return switch (columnIndex) {
+                case 0 -> r.productId;
+                case 1 -> r.name;
+                case 2 -> r.price;
+                case 3 -> r.stock;
                 default -> "";
             };
         }

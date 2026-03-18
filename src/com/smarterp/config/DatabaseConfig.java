@@ -3,7 +3,7 @@ package com.smarterp.config;
 import java.sql.*;
 
 public class DatabaseConfig {
-    private static final String URL = "jdbc:mysql://localhost:3306/SmartERPAI";
+    private static final String URL = "jdbc:mysql://localhost:3306/smarterpai";
     private static final String USER = "root";
     private static final String PASS = "root"; // Thay pass của bạn
 

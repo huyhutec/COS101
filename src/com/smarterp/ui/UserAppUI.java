@@ -1,13 +1,12 @@
 package com.smarterp.ui;
 
 import com.smarterp.service.ProductService;
-
-import javax.swing.*;
-import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.text.NumberFormat;
 import java.util.List;
 import java.util.Locale;
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
 
 public class UserAppUI {
 
@@ -30,6 +29,8 @@ public class UserAppUI {
     private JPanel cartContent;
     private JPanel userContent;
     private JPanel settingContent;
+
+    private final java.util.List<CartItem> cartItems = new java.util.ArrayList<>();
 
     private static final Color PRIMARY = new Color(28, 102, 255);
     private static final Color PRIMARY_LIGHT = new Color(235, 242, 255);
@@ -325,8 +326,12 @@ public class UserAppUI {
         addToCart.setForeground(Color.WHITE);
         addToCart.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         addToCart.setBorder(new EmptyBorder(10, 14, 10, 14));
-        addToCart.addActionListener(e -> JOptionPane.showMessageDialog(frame,
-                "Phần giỏ hàng đang để tạm.\nBạn đã bấm thử thêm sản phẩm: " + detail.name));
+        addToCart.addActionListener(e -> {
+            addToCart(detail);
+            reloadCartPage();
+            JOptionPane.showMessageDialog(frame,
+                    "Sản phẩm đã được thêm vào giỏ hàng: " + detail.name);
+        });
 
         panel.add(name);
         panel.add(Box.createVerticalStrut(10));
@@ -394,15 +399,6 @@ public class UserAppUI {
         card.add(iconWrap, BorderLayout.WEST);
         card.add(info, BorderLayout.CENTER);
         return card;
-    }
-
-    private void reloadCartPage() {
-        cartContent.removeAll();
-        cartContent.add(createSectionTitle("Giỏ hàng", "Chức năng sẽ làm sau"));
-        cartContent.add(Box.createVerticalStrut(12));
-        //cartContent.add(createInfoCard("\n"));
-        cartContent.revalidate();
-        cartContent.repaint();
     }
 
     private void reloadUserPage() {
@@ -567,6 +563,111 @@ public class UserAppUI {
             }
         }
         return card;
+    }
+
+    private void reloadCartPage() {
+        cartContent.removeAll();
+        cartContent.add(createSectionTitle("Giỏ hàng", "Sản phẩm bạn đã thêm vào giỏ"));
+        cartContent.add(Box.createVerticalStrut(12));
+
+        if (cartItems.isEmpty()) {
+            cartContent.add(createInfoCard("Giỏ hàng của bạn đang trống. Vui lòng thêm một sản phẩm từ Trang chủ."));
+        } else {
+            long subtotal = 0;
+            for (CartItem item : cartItems) {
+                subtotal += item.getTotalPrice();
+                JPanel row = new JPanel(new BorderLayout(8, 8));
+                row.setBackground(SURFACE);
+                row.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createLineBorder(new Color(220, 228, 240), 1),
+                        new EmptyBorder(10, 10, 10, 10)
+                ));
+
+                JLabel name = new JLabel(item.name + " x " + item.quantity);
+                name.setFont(new Font("Segoe UI", Font.BOLD, 15));
+                name.setForeground(TEXT_DARK);
+
+                JLabel price = new JLabel(formatCurrency(item.getTotalPrice()));
+                price.setFont(new Font("Segoe UI", Font.BOLD, 14));
+                price.setForeground(PRIMARY);
+
+                JButton remove = new JButton("Xóa");
+                remove.setFocusPainted(false);
+                remove.setBackground(new Color(240, 82, 82));
+                remove.setForeground(Color.WHITE);
+                remove.setBorder(new EmptyBorder(6, 12, 6, 12));
+                remove.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                remove.addActionListener(e -> {
+                    removeFromCart(item.productId);
+                    reloadCartPage();
+                });
+
+                JPanel rightPanel = new JPanel(new BorderLayout());
+                rightPanel.setOpaque(false);
+                rightPanel.add(price, BorderLayout.WEST);
+                rightPanel.add(remove, BorderLayout.EAST);
+
+                row.add(name, BorderLayout.CENTER);
+                row.add(rightPanel, BorderLayout.EAST);
+                cartContent.add(row);
+                cartContent.add(Box.createVerticalStrut(10));
+            }
+
+            JLabel total = new JLabel("Tổng cộng: " + formatCurrency(subtotal));
+            total.setFont(new Font("Segoe UI", Font.BOLD, 16));
+            total.setForeground(TEXT_DARK);
+            cartContent.add(total);
+
+            JButton checkout = new JButton("Thanh toán");
+            checkout.setFocusPainted(false);
+            checkout.setBackground(new Color(33, 150, 83));
+            checkout.setForeground(Color.WHITE);
+            checkout.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            checkout.setBorder(new EmptyBorder(10, 14, 10, 14));
+            checkout.addActionListener(e -> {
+                JOptionPane.showMessageDialog(frame, "Chức năng Thanh toán đang demo. Cảm ơn bạn đã mua hàng!");
+                cartItems.clear();
+                reloadCartPage();
+            });
+
+            cartContent.add(Box.createVerticalStrut(12));
+            cartContent.add(checkout);
+        }
+
+        cartContent.revalidate();
+        cartContent.repaint();
+    }
+
+    private void addToCart(ProductService.ProductDetail detail) {
+        for (CartItem item : cartItems) {
+            if (item.productId == detail.productId) {
+                item.quantity += 1;
+                return;
+            }
+        }
+        cartItems.add(new CartItem(detail.productId, detail.name, detail.price, 1));
+    }
+
+    private void removeFromCart(int productId) {
+        cartItems.removeIf(item -> item.productId == productId);
+    }
+
+    private static class CartItem {
+        final int productId;
+        final String name;
+        final long unitPrice;
+        int quantity;
+
+        CartItem(int productId, String name, long unitPrice, int quantity) {
+            this.productId = productId;
+            this.name = name;
+            this.unitPrice = unitPrice;
+            this.quantity = quantity;
+        }
+
+        long getTotalPrice() {
+            return unitPrice * quantity;
+        }
     }
 
     private String formatCurrency(long value) {
